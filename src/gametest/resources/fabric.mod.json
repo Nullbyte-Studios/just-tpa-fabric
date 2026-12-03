@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": "justtpa-test",
+  "version": "1.0.0",
+  "environment": "*",
+  "entrypoints": {
+    "fabric-gametest": ["de.justplayer.tpa.test.TpaGameTest"]
+  }
+}

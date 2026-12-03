@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "id": "${id}",
+  "version": "${version}",
+  "name": "${name}",
+  "description": "A simple TPA mod without unnecessary dependencies. Fabric port of JustTPA.",
+  "authors": ["JustPlayer"],
+  "contributors": ["Nullbyte Studios (Fabric port)"],
+  "contact": {
+    "homepage": "https://github.com/Nullbyte-Studios/just-tpa-fabric",
+    "sources": "https://github.com/Nullbyte-Studios/just-tpa-fabric",
+    "issues": "https://github.com/Nullbyte-Studios/just-tpa-fabric/issues"
+  },
+  "license": "MIT",
+  "environment": "*",
+  "entrypoints": {
+    "main": ["de.justplayer.tpa.Plugin"]
+  },
+  "depends": {
+    "fabricloader": ">=${loader}",
+    "minecraft": "${minecraft}",
+    "fabric-api": "*",
+    "fabric-permissions-api-v0": "*"
+  }
+}

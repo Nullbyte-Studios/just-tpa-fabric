@@ -1,11 +1,10 @@
 package de.justplayer.tpa.commands;
 
 import de.justplayer.tpa.Plugin;
-import org.bukkit.command.Command;
-import org.bukkit.command.CommandExecutor;
-import org.bukkit.command.CommandSender;
 
-public class tpareloadCommand implements CommandExecutor {
+import net.minecraft.commands.CommandSourceStack;
+
+public class tpareloadCommand implements CommandRegistrar.Executor {
 
     private final Plugin plugin;
 
@@ -14,9 +13,9 @@ public class tpareloadCommand implements CommandExecutor {
     }
 
     @Override
-    public boolean onCommand(CommandSender sender, Command command, String alias, String[] args) {
+    public boolean onCommand(CommandSourceStack sender, String[] args) {
         this.plugin.reloadConfig();
-        sender.sendMessage(plugin.translate("messages.prefix") + plugin.translate("messages.reloaded"));
+        plugin.send(sender, plugin.translate("messages.prefix") + plugin.translate("messages.reloaded"));
         return true;
     }
 }

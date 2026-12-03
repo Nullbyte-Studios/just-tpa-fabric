@@ -2,12 +2,11 @@ package de.justplayer.tpa.commands;
 
 import de.justplayer.tpa.Plugin;
 import de.justplayer.tpa.ReturnRequest;
-import org.bukkit.command.Command;
-import org.bukkit.command.CommandExecutor;
-import org.bukkit.command.CommandSender;
-import org.bukkit.entity.Player;
 
-public class tpareturnCommand implements CommandExecutor {
+import net.minecraft.commands.CommandSourceStack;
+import net.minecraft.server.level.ServerPlayer;
+
+public class tpareturnCommand implements CommandRegistrar.Executor {
 
     private final Plugin plugin;
 
@@ -16,30 +15,28 @@ public class tpareturnCommand implements CommandExecutor {
     }
 
     @Override
-    public boolean onCommand(CommandSender sender, Command command, String alias, String[] args) {
-        Player player;
-        if (sender instanceof Player) {
-            player = (Player) sender;
+    public boolean onCommand(CommandSourceStack sender, String[] args) {
+        ServerPlayer player;
+        if (sender.getPlayer() != null) {
+            player = sender.getPlayer();
 
             if(!plugin.isFeatureEnabled("tpa-return")) {
-                player.sendMessage(plugin.translate("messages.prefix") + plugin.translate("messages.errors.feature-disabled"));
+                plugin.send(player, plugin.translate("messages.prefix") + plugin.translate("messages.errors.feature-disabled"));
                 return true;
             }
         } else {
-            sender.sendMessage(plugin.translate("messages.prefix") + plugin.translate("messages.errors.player-required"));
+            plugin.send(sender, plugin.translate("messages.prefix") + plugin.translate("messages.errors.player-required"));
             return true;
         }
 
-        ReturnRequest returnRequest = plugin.teleportRequestManager.getPlayerReturnRequest(player.getUniqueId());
+        ReturnRequest returnRequest = plugin.teleportRequestManager.getPlayerReturnRequest(player.getUUID());
 
         if(returnRequest == null) {
-            sender.sendMessage(plugin.translate("messages.prefix") + plugin.translate("messages.errors.return-not-found"));
+            plugin.send(sender, plugin.translate("messages.prefix") + plugin.translate("messages.errors.return-not-found"));
             return true;
         }
 
-
-        sender.sendMessage(plugin.translate("messages.prefix") + plugin.translate("messages.request.return"));
-
+        plugin.send(sender, plugin.translate("messages.prefix") + plugin.translate("messages.request.return"));
 
         returnRequest.setRequested();
 

@@ -1,10 +1,16 @@
 package de.justplayer.tpa;
 
-import org.bukkit.Location;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.phys.Vec3;
 
 import java.util.UUID;
 
 public class ReturnRequest {
+    /** Bukkit's Location, flattened. */
+    public record Location(ResourceKey<Level> dimension, Vec3 position, float yRot, float xRot) {
+    }
+
     private final UUID playerId;
     private final Location location;
     private final long timestamp;
@@ -43,7 +49,6 @@ public class ReturnRequest {
     public boolean isTimedOut(long timeOut) {
         return System.currentTimeMillis() - timestamp > timeOut * 1000L && !requested;
     }
-
 
     public void setTeleporting(boolean teleporting) {
         this.teleporting = teleporting;

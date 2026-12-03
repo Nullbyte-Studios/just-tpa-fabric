@@ -1,176 +1,179 @@
 package de.justplayer.tpa;
 
-import org.bukkit.configuration.file.FileConfiguration;
+import com.google.gson.*;
 
-import java.util.Arrays;
-import java.util.List;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Map;
 
+/**
+ * Flat JSON config using the same dotted keys as the Bukkit config.yml.
+ * Option descriptions live in the README (JSON has no comments).
+ */
+// ponytail: flat dotted keys instead of nested objects; switch to nested if users find it awkward
 public class Config {
+    private static final Gson GSON = new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create();
+
     private final Plugin plugin;
+    private final Path file;
+    private final JsonObject defaults = new JsonObject();
+    private JsonObject values = new JsonObject();
 
-    // Make sure the configuration is initialized
-    public Config(Plugin plugin) {
+    public Config(Plugin plugin, Path file) {
         this.plugin = plugin;
-        FileConfiguration config = this.plugin.getConfig();
+        this.file = file;
 
-        config.addDefault("tpa.timeout", 60);
-        config.setComments("tpa.timeout", List.of("Time in seconds you have to accept a teleport request"));
-        config.addDefault("tpa.return-timeout", 60);
-        config.setComments("tpa.return-timeout", List.of("Time in seconds until the return command times out. Put 0 to make it usable indefinitely."));
-
-        config.addDefault("tpa.wait", 0);
-        config.setComments("tpa.wait", List.of(
-                "Time in seconds you have to wait before you teleport (after teleport request was accepted)",
-                "Any movement will cancel the teleport (minor movements are ignored as long as they stay in the same block), 0 to disable",
-                "Note: The requesting player has to wait for teleport in both tpahere and tpa cases."
-        ));
-
-        config.addDefault("tpa.cooldowns.tpa", 60);
-        config.setComments("tpa.cooldowns.tpa", List.of(
-                "Time in seconds you have to wait before you can send another teleport request"
-        ));
-
-        config.addDefault("tpa.cooldowns.tpaHere", 60);
-        config.setComments("tpa.cooldowns.tpaHere", List.of(
-                "Time in seconds you have to wait before you can send another tpa here request"
-        ));
-
-        config.addDefault("tpa.check-target-position.enabled", true);
-        config.setComments("tpa.check-target-position.enabled", List.of(
-                "Toggle target position validation.",
-                "I recommend to configure options below instead of fully disabling this.",
-                "These checks make it at least harder to kill/trap people, but nothing is perfect."
-        ));
-
-        config.addDefault("tpa.check-target-position.max-retries", 15);
-        config.setComments("tpa.check-target-position.max-retries", List.of(
-                "How many times we should check again until we fail the command (will check once a second)",
-                "0 will fail instantly (after the initial check)",
-                "-1 will allow it as long as it needs (infinite checks until it just works or fails otherwise)"
-        ));
-
-        config.addDefault("tpa.check-target-position.checks.world-ceiling.enabled", true);
-        config.setComments("tpa.check-target-position.checks.world-ceiling.enabled", List.of(
-                "Should we check if the target position is below world ceiling?"
-        ));
-        config.addDefault("tpa.check-target-position.checks.world-ceiling.buffer", 2);
-        config.setComments("tpa.check-target-position.checks.world-ceiling.buffer", List.of(
-                "Amount of blocks BELOW the world ceiling we should consider unsafe.",
-                "Default (2) is good to prevent players from being teleported above nether roof"
-        ));
-
-        config.addDefault("tpa.check-target-position.checks.solid-ground", true);
-        config.setComments("tpa.check-target-position.checks.solid-ground", List.of(
-                "Makes sure the player has solid ground on the target position"
-        ));
-
-        config.addDefault("tpa.check-target-position.checks.room-to-stand", true);
-        config.setComments("tpa.check-target-position.checks.room-to-stand", List.of(
-                "Makes sure the player can fully stand on the target position"
-        ));
-
-        config.addDefault("tpa.check-target-position.checks.nearby-harmful", true);
-        config.setComments("tpa.check-target-position.checks.nearby-harmful", List.of(
-                "Check surrounding blocks for harmful materials (lava, fire, etc)."
-        ));
-
-        config.addDefault("tpa.verbose", false);
-        config.setComments("tpa.verbose", List.of(
-                "Makes the plugin spam the console with maybe useful information (more verbose)"
-        ));
+        addDefault("tpa.timeout", 60);
+        addDefault("tpa.return-timeout", 60);
+        addDefault("tpa.wait", 0);
+        addDefault("tpa.cooldowns.tpa", 60);
+        addDefault("tpa.cooldowns.tpaHere", 60);
+        addDefault("tpa.check-target-position.enabled", true);
+        addDefault("tpa.check-target-position.max-retries", 15);
+        addDefault("tpa.check-target-position.checks.world-ceiling.enabled", true);
+        addDefault("tpa.check-target-position.checks.world-ceiling.buffer", 2);
+        addDefault("tpa.check-target-position.checks.solid-ground", true);
+        addDefault("tpa.check-target-position.checks.room-to-stand", true);
+        addDefault("tpa.check-target-position.checks.nearby-harmful", true);
+        addDefault("tpa.verbose", false);
 
         /* Feature Flags */
-        config.addDefault("features.tpa", true);
-        config.addDefault("features.tpa-here", true);
-        config.addDefault("features.tpa-return", true);
-        config.setComments("features", List.of(
-                "Here you can disable features in case you don't have a permission plugin or really don't want to use them.",
-                "Disabling tpa and tpa-here will make the plugin useless though"
-        ));
+        addDefault("features.tpa", true);
+        addDefault("features.tpa-here", true);
+        addDefault("features.tpa-return", true);
 
-        // We use modrinth to check for updates
-        config.addDefault("check-for-updates", true);
-        config.setComments("check-for-updates", List.of(
-                "Check for updates on startup, this uses the modrinth api to get the newest version for your server."
-        ));
+        addDefault("messages.prefix", "§8[§6JustTPA§8] §7");
+        addDefault("messages.reloaded", "Configuration has been reloaded.");
+        addDefault("messages.usages.tpa", "Usage: /tpa <player>");
+        addDefault("messages.usages.tpahere", "Usage: /tpahere <player>");
+        addDefault("messages.usages.tpaccept", "Usage: /tpaccept to accept the last teleport request, or /tpaccept <player> to accept a specific teleport request");
 
-        config.addDefault("bStats.enabled", true);
-        config.setComments("bStats.enabled", List.of(
-                "Enable bStats for this plugin"
-        ));
+        addDefault("messages.errors.player-required", "You must be a player to use this command.");
+        addDefault("messages.errors.player-not-found", "Player not found.");
+        addDefault("messages.errors.player-self-request", "You can't send a teleport request to yourself.");
+        addDefault("messages.errors.request-pending", "You already have a pending request.");
+        addDefault("messages.errors.request-not-found", "You have no pending request.");
+        addDefault("messages.errors.return-not-found", "You have no place to return to, or it is timed out.");
+        addDefault("messages.errors.request-not-found-by", "You have no pending request from %playername%.");
+        addDefault("messages.errors.cooldown", "You have to wait %seconds% seconds before you can send another teleport request.");
+        addDefault("messages.errors.permission.other-world", "Cross-world teleportation is not allowed.");
+        addDefault("messages.errors.permission.same-world", "You cannot teleport within this world.");
+        addDefault("messages.errors.feature-disabled", "This feature is disabled.");
 
-        config.addDefault("messages.prefix", "§8[§6JustTPA§8] §7");
-        config.addDefault("messages.reloaded", "Configuration has been reloaded.");
-        config.addDefault("messages.usages.tpa", "Usage: /tpa <player>");
-        config.addDefault("messages.usages.tpahere", "Usage: /tpahere <player>");
-        config.addDefault("messages.usages.tpaccept", "Usage: /tpaccept to accept the last teleport request, or /tpaccept <player> to accept a specific teleport request");
+        addDefault("messages.request.sent", "Teleport request sent to %playername% they have %seconds% seconds to accept it.");
+        addDefault("messages.request.return", "You will be returned to your last location.");
+        addDefault("messages.request.received", "You have received a teleport request from %playername% which expires in %seconds% seconds.");
+        addDefault("messages.request.accept", "Type /tpaccept to accept the request.");
+        addDefault("messages.request.deny", "Type /tpadeny to deny the request.");
+        addDefault("messages.request.denied-by", "Teleportation Denied by %playername%.");
+        addDefault("messages.request.denied", "You have denied the Teleportation request from %playername%.");
+        addDefault("messages.request.warning-tpa-here", "Warning: if you accept this request, you will be teleported to %playername%.");
+        addDefault("messages.request.canceled", "Teleportation Canceled.");
+        addDefault("messages.request.canceled-by", "Teleportation Canceled by %playername%.");
+        addDefault("messages.request.accepted", "You accepted the teleport request from %playername%.");
+        addDefault("messages.request.accepted-by", "Your teleport request has been accepted by %playername%.");
+        addDefault("messages.request.timeout-to", "Your teleport request to %playername% has timed out.");
+        addDefault("messages.request.timeout-from", "Your teleport request from %playername% has timed out.");
+        addDefault("messages.request.teleported-to", "You have been teleported to %playername%.");
+        addDefault("messages.request.teleported-from", "%playername% has been teleported to you.");
+        addDefault("messages.request.moved-return", "Teleportation has been cancelled because you have moved.");
+        addDefault("messages.request.moved-to", "Teleportation to %playername% has been cancelled because you have moved.");
+        addDefault("messages.request.moved-from", "Teleportation cancelled because %playername% has moved.");
+        addDefault("messages.request.wait-to", "Please stand still for %time% seconds to get teleported to %playername%.");
+        addDefault("messages.request.wait-to-here", "Please stand still for %time% seconds to get %playername% teleported to you.");
+        addDefault("messages.request.wait-from", "%playername% will be teleported in %time% seconds.");
+        addDefault("messages.request.wait-from-here", "you will be teleported to %playername% in %time% seconds.");
+        addDefault("messages.request.wait-return", "You will be returned in %time% seconds. Please stand still.");
 
-        config.addDefault("messages.errors.player-required", "You must be a player to use this command.");
-        config.addDefault("messages.errors.player-not-found", "Player not found.");
-        config.addDefault("messages.errors.player-self-request", "You can't send a teleport request to yourself.");
-        config.addDefault("messages.errors.request-pending", "You already have a pending request.");
-        config.addDefault("messages.errors.request-not-found", "You have no pending request.");
-        config.addDefault("messages.errors.return-not-found", "You have no place to return to, or it is timed out.");
-        config.addDefault("messages.errors.request-not-found-by", "You have no pending request from %playername%.");
-        config.addDefault("messages.errors.cooldown", "You have to wait %seconds% seconds before you can send another teleport request.");
-        config.addDefault("messages.errors.permission.other-world", "Cross-world teleportation is not allowed.");
-        config.addDefault("messages.errors.permission.same-world", "You cannot teleport within this world.");
+        addDefault("messages.request.failed-unsafe-to", "Teleport to %playername% failed because their location was unsafe for too long.");
+        addDefault("messages.request.failed-unsafe-from", "Teleport from %playername% failed because your location was unsafe for too long.");
+        addDefault("messages.request.failed-unsafe-return", "Return teleport failed because your previous location was unsafe for too long.");
 
-        config.addDefault("messages.request.sent", "Teleport request sent to %playername% they have %seconds% seconds to accept it.");
-        config.addDefault("messages.request.return", "You will be returned to your last location.");
-        config.addDefault("messages.request.received", "You have received a teleport request from %playername% which expires in %seconds% seconds.");
-        config.addDefault("messages.request.accept", "Type /tpaccept to accept the request.");
-        config.addDefault("messages.request.deny", "Type /tpadeny to deny the request.");
-        config.addDefault("messages.request.denied-by", "Teleportation Denied by %playername%.");
-        config.addDefault("messages.request.denied", "You have denied the Teleportation request from %playername%.");
-        config.addDefault("messages.request.warning-tpa-here", "Warning: if you accept this request, you will be teleported to %playername%.");
-        config.addDefault("messages.request.canceled", "Teleportation Canceled.");
-        config.addDefault("messages.request.canceled-by", "Teleportation Canceled by %playername%.");
-        config.addDefault("messages.request.accepted", "You accepted the teleport request from %playername%.");
-        config.addDefault("messages.request.accepted-by", "Your teleport request has been accepted by %playername%.");
-        config.addDefault("messages.request.timeout-to", "Your teleport request to %playername% has timed out.");
-        config.addDefault("messages.request.timeout-from", "Your teleport request from %playername% has timed out.");
-        config.addDefault("messages.request.teleported-to", "You have been teleported to %playername%.");
-        config.addDefault("messages.request.teleported-from", "%playername% has been teleported to you.");
-        config.addDefault("messages.request.moved-return", "Teleportation has been cancelled because you have moved.");
-        config.addDefault("messages.request.moved-to", "Teleportation to %playername% has been cancelled because you have moved.");
-        config.addDefault("messages.request.moved-from", "Teleportation cancelled because %playername% has moved.");
-        config.addDefault("messages.request.wait-to", "Please stand still for %time% seconds to get teleported to %playername%.");
-        config.addDefault("messages.request.wait-to-here", "Please stand still for %time% seconds to get %playername% teleported to you.");
-        config.addDefault("messages.request.wait-from", "%playername% will be teleported in %time% seconds.");
-        config.addDefault("messages.request.wait-from-here", "you will be teleported to %playername% in %time% seconds.");
-        config.addDefault("messages.request.wait-return", "You will be returned in %time% seconds. Please stand still.");
+        reload();
+    }
 
-        config.addDefault("messages.request.failed-unsafe-to", "Teleport to %playername% failed because their location was unsafe for too long.");
-        config.addDefault("messages.request.failed-unsafe-from", "Teleport from %playername% failed because your location was unsafe for too long.");
-        config.addDefault("messages.request.failed-unsafe-return", "Return teleport failed because your previous location was unsafe for too long.");
+    private void addDefault(String key, Object value) {
+        if (value instanceof Number n) defaults.addProperty(key, n);
+        else if (value instanceof Boolean b) defaults.addProperty(key, b);
+        else defaults.addProperty(key, String.valueOf(value));
+    }
 
-        config.options().copyDefaults(true);
-        this.plugin.saveConfig();
-        this.plugin.reloadConfig();
+    /**
+     * Loads the file, fills in missing keys from defaults and writes it back.
+     * A broken file is left untouched (defaults are used) so user edits are never lost.
+     */
+    public void reload() {
+        JsonObject loaded = new JsonObject();
+        boolean readable = true;
+
+        if (Files.exists(file)) {
+            try {
+                JsonElement parsed = JsonParser.parseString(Files.readString(file, StandardCharsets.UTF_8));
+                if (parsed.isJsonObject()) {
+                    loaded = parsed.getAsJsonObject();
+                } else {
+                    readable = false;
+                }
+            } catch (IOException | JsonParseException e) {
+                readable = false;
+            }
+            if (!readable) {
+                plugin.log("Could not read " + file + ", using defaults until it is fixed.", "Warning");
+            }
+        }
+
+        for (Map.Entry<String, JsonElement> entry : defaults.entrySet()) {
+            if (!loaded.has(entry.getKey())) {
+                loaded.add(entry.getKey(), entry.getValue().deepCopy());
+            }
+        }
+        values = loaded;
+
+        if (readable) {
+            try {
+                Files.createDirectories(file.getParent());
+                Files.writeString(file, GSON.toJson(values), StandardCharsets.UTF_8);
+            } catch (IOException e) {
+                plugin.log("Could not save " + file + ": " + e.getMessage(), "Warning");
+            }
+        }
+    }
+
+    private JsonPrimitive get(String key) {
+        JsonElement element = values.get(key);
+        return element != null && element.isJsonPrimitive() ? element.getAsJsonPrimitive() : null;
     }
 
     public String getString(String key) {
-        return this.plugin.getConfig().getString(key);
+        return getString(key, null);
     }
 
     public String getString(String key, String defaultValue) {
-        return this.plugin.getConfig().getString(key, defaultValue);
+        JsonPrimitive value = get(key);
+        return value != null ? value.getAsString() : defaultValue;
     }
 
     public int getInt(String key) {
-        return this.plugin.getConfig().getInt(key);
+        return getInt(key, 0);
     }
 
     public int getInt(String key, int defaultValue) {
-        return this.plugin.getConfig().getInt(key, defaultValue);
+        JsonPrimitive value = get(key);
+        try {
+            return value != null ? value.getAsInt() : defaultValue;
+        } catch (NumberFormatException e) {
+            return defaultValue;
+        }
     }
 
     public boolean getBoolean(String key) {
-        return this.plugin.getConfig().getBoolean(key);
+        return getBoolean(key, false);
     }
 
     public boolean getBoolean(String key, boolean defaultValue) {
-        return this.plugin.getConfig().getBoolean(key, defaultValue);
+        JsonPrimitive value = get(key);
+        return value != null ? value.getAsBoolean() : defaultValue;
     }
 }

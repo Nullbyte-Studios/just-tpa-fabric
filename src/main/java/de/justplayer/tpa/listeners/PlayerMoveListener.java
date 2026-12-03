@@ -1,54 +1,63 @@
 package de.justplayer.tpa.listeners;
 
 import de.justplayer.tpa.Plugin;
-import de.justplayer.tpa.TeleportRequest;
 import de.justplayer.tpa.ReturnRequest;
-import org.bukkit.entity.Player;
-import org.bukkit.event.EventHandler;
-import org.bukkit.event.EventPriority;
-import org.bukkit.event.Listener;
-import org.bukkit.event.player.PlayerMoveEvent;
+import de.justplayer.tpa.TeleportRequest;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
+import net.minecraft.core.BlockPos;
+import net.minecraft.server.level.ServerPlayer;
 
+import java.util.HashMap;
 import java.util.Map;
-import java.util.Objects;
+import java.util.UUID;
 
-public class PlayerMoveListener implements Listener {
+/**
+ * Fabric has no PlayerMoveEvent: compare each warming-up player's block position once per tick.
+ */
+public class PlayerMoveListener {
     final Plugin plugin;
+    private final Map<UUID, BlockPos> lastPositions = new HashMap<>();
+
     public PlayerMoveListener(Plugin plugin) {
         this.plugin = plugin;
     }
 
-    // This could get very expensive, so let's ignore cancelled events and put it on monitor priority (last called).
-    @EventHandler(ignoreCancelled = true, priority = EventPriority.MONITOR)
-    public void onPlayerMove(PlayerMoveEvent event) {
-        long requestWarmUpTime = plugin.getConfig().getInt("tpa.wait");
+    public void register() {
+        ServerTickEvents.END_SERVER_TICK.register(server -> {
+            if (!plugin.optionalListenersEnabled) {
+                lastPositions.clear();
+                return;
+            }
+            lastPositions.keySet().removeIf(id -> server.getPlayerList().getPlayer(id) == null);
+            for (ServerPlayer player : server.getPlayerList().getPlayers()) {
+                BlockPos now = player.blockPosition();
+                BlockPos before = lastPositions.put(player.getUUID(), now);
+                // we only care about block position changes
+                if (before != null && !before.equals(now)) {
+                    onPlayerMove(player);
+                }
+            }
+        });
+    }
 
-        // we only care about position changes
-        if(
-                Objects.requireNonNull(event.getFrom()).getBlockX() == Objects.requireNonNull(event.getTo()).getBlockX()
-                        && event.getFrom().getBlockZ() == event.getTo().getBlockZ()
-                        && event.getFrom().getBlockY() == event.getTo().getBlockY()
-        ) {
-            return;
-        }
-
-        TeleportRequest teleportRequest = this.plugin.teleportRequestManager.getRequestBySender(event.getPlayer().getUniqueId());
+    private void onPlayerMove(ServerPlayer player) {
+        TeleportRequest teleportRequest = this.plugin.teleportRequestManager.getRequestBySender(player.getUUID());
         if( teleportRequest != null && teleportRequest.isTeleporting()) {
-            plugin.log("Player " + event.getPlayer().getUniqueId() + " has moved while being teleported.", "Debug");
-            Player receiver = plugin.getServer().getPlayer(teleportRequest.getReceiver());
+            plugin.log("Player " + player.getUUID() + " has moved while being teleported.", "Debug");
+            ServerPlayer receiver = plugin.getPlayer(teleportRequest.getReceiver());
 
             plugin.teleportRequestManager.cancelRequest(
                     teleportRequest,
                     "messages.request.moved-to",
-                    Map.of("playername", receiver != null ? receiver.getName() : "[Offline]"),
+                    Map.of("playername", receiver != null ? Plugin.name(receiver) : "[Offline]"),
                     "messages.request.moved-from",
-                    Map.of("playername", event.getPlayer().getName())
+                    Map.of("playername", Plugin.name(player))
             );
         }
 
-        ReturnRequest returnRequest = this.plugin.teleportRequestManager.getPlayerReturnRequest(event.getPlayer().getUniqueId());
+        ReturnRequest returnRequest = this.plugin.teleportRequestManager.getPlayerReturnRequest(player.getUUID());
         if(returnRequest != null && returnRequest.isTeleporting()) {
-            plugin.log("Player " + event.getPlayer().getUniqueId() + " has moved while being returned.", "Debug");
+            plugin.log("Player " + player.getUUID() + " has moved while being returned.", "Debug");
 
             plugin.teleportRequestManager.cancelRequest(
                     returnRequest,

@@ -3,10 +3,14 @@ package de.justplayer.tpa.utils;
 import de.justplayer.tpa.Plugin;
 import de.justplayer.tpa.ReturnRequest;
 import de.justplayer.tpa.TeleportRequest;
-import org.bukkit.*;
-import org.bukkit.block.Block;
-import org.bukkit.scheduler.BukkitRunnable;
-import org.bukkit.scheduler.BukkitTask;
+import de.justplayer.tpa.Compat;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
+import net.minecraft.core.BlockPos;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
 
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
@@ -16,38 +20,39 @@ public class TeleportRequestManager {
     private final Plugin plugin;
     private final List<TeleportRequest> requests = new ArrayList<>();
     private final Map<UUID, ReturnRequest> returnRequests = new ConcurrentHashMap<>();
-    private BukkitTask scheduler;
+    // Bukkit ran this on an async timer; on Fabric everything touching players/worlds stays on the server thread.
+    private boolean running = false;
+    private int ticks = 0;
 
-    private static final Set<Material> HARMFUL = Set.of(
-            Material.LAVA, Material.FIRE, Material.SOUL_FIRE
+    private static final Set<Block> HARMFUL = Set.of(
+            Blocks.LAVA, Blocks.FIRE, Blocks.SOUL_FIRE
     );
 
     public TeleportRequestManager(Plugin plugin) {
         this.plugin = plugin;
-    }
-
-    public void start() {
-        if (this.scheduler != null && !this.scheduler.isCancelled()) {
-            plugin.log("Teleport Scheduler has been started while one is already running.");
-            this.scheduler.cancel();
-        }
-        plugin.log("Starting teleport scheduler task");
-
-        this.scheduler = plugin.getServer().getScheduler().runTaskTimerAsynchronously(plugin, () -> {
+        ServerTickEvents.END_SERVER_TICK.register(server -> {
+            if (!running || ++ticks % 20 != 0) {
+                return;
+            }
             var prefix = plugin.translate("messages.prefix");
             var warmUpTime = plugin.config.getInt("tpa.wait", 0);
             var ignoredPlayersForThisRun = processReturnRequests(warmUpTime, prefix);
             processTeleportRequests(ignoredPlayersForThisRun, warmUpTime, prefix);
-        }, 0, 20);
+        });
+    }
+
+    public void start() {
+        plugin.log("Starting teleport scheduler task");
+        running = true;
     }
 
     private void processTeleportRequests(List<UUID> ignoredPlayersForThisRun, long warmUpTime, String prefix) {
         var tempRequests = new ArrayList<>(requests);
-        int maxCheckFailures = plugin.getConfig().getInt("tpa.check-target-position.max-retries", 10);
+        int maxCheckFailures = plugin.config.getInt("tpa.check-target-position.max-retries", 10);
 
         for (var request : tempRequests) {
-            var sender = plugin.getServer().getPlayer(request.getSender());
-            var receiver = plugin.getServer().getPlayer(request.getReceiver());
+            var sender = plugin.getPlayer(request.getSender());
+            var receiver = plugin.getPlayer(request.getReceiver());
 
             var teleportPlayer = request.isHereRequest() ? receiver : sender;
             var teleportPlayerTo = request.isHereRequest() ? sender : receiver;
@@ -63,13 +68,13 @@ public class TeleportRequestManager {
                 continue;
             }
 
-            var timeoutValue = plugin.getConfig().getInt("tpa.timeout");
+            var timeoutValue = plugin.config.getInt("tpa.timeout");
             if (request.isTimedOut(timeoutValue) && !request.isAccepted() && !request.isTeleporting()) {
                 plugin.log("Request for " + request.getSender() + " to " + request.getReceiver() + " has timed out.");
 
                 cancelRequest(request,
-                        "messages.request.timeout-to", Map.of("playername", receiver.getName()),
-                        "messages.request.timeout-from", Map.of("playername", sender.getName())
+                        "messages.request.timeout-to", Map.of("playername", Plugin.name(receiver)),
+                        "messages.request.timeout-from", Map.of("playername", Plugin.name(sender))
                 );
 
                 continue;
@@ -77,55 +82,51 @@ public class TeleportRequestManager {
 
             if (request.isAccepted() && !request.isTeleporting()) {
                 plugin.log("Request for " + request.getSender() + " to " + request.getReceiver() + " has been accepted.");
-                if (warmUpTime > 0 && !sender.hasPermission("justplayer.tpa.wait.bypass")) {
-                    sender.sendMessage(prefix + plugin.translate(
+                if (warmUpTime > 0 && !plugin.hasPermission(sender, "justplayer.tpa.wait.bypass")) {
+                    plugin.send(sender, prefix + plugin.translate(
                             request.isHereRequest() ? "messages.request.wait-to-here" : "messages.request.wait-to",
-                            Map.of("playername", receiver.getName(), "time", String.valueOf(warmUpTime)))
+                            Map.of("playername", Plugin.name(receiver), "time", String.valueOf(warmUpTime)))
                     );
 
-                    receiver.sendMessage(prefix + plugin.translate(
+                    plugin.send(receiver, prefix + plugin.translate(
                             request.isHereRequest() ? "messages.request.wait-from-here" : "messages.request.wait-from",
-                            Map.of("playername", sender.getName(), "time", String.valueOf(warmUpTime)))
+                            Map.of("playername", Plugin.name(sender), "time", String.valueOf(warmUpTime)))
                     );
                 }
                 request.setTeleporting(true);
                 request.setWarmUpSinceTimestamp(System.currentTimeMillis());
             }
 
-            if (request.isTeleporting() && (request.getWarmUpSinceTimestamp() + (warmUpTime * 1000) <= System.currentTimeMillis() || sender.hasPermission("justplayer.tpa.wait.bypass"))) {
+            if (request.isTeleporting() && (request.getWarmUpSinceTimestamp() + (warmUpTime * 1000) <= System.currentTimeMillis() || plugin.hasPermission(sender, "justplayer.tpa.wait.bypass"))) {
                 if (
-                        !(teleportPlayer.getGameMode().equals(GameMode.CREATIVE) || teleportPlayer.getGameMode().equals(GameMode.SPECTATOR))
-                                && !this.isSafeForTeleportation(teleportPlayerTo.getLocation())
+                        !(teleportPlayer.isCreative() || teleportPlayer.isSpectator())
+                                && !this.isSafeForTeleportation(Compat.level(teleportPlayerTo), teleportPlayerTo.blockPosition())
                 ) {
                     plugin.log("Teleportation is not safe for player, delaying teleport...", "Debug");
                     request.incrementUnsafeDelayCount();
 
                     if (maxCheckFailures > 0 && request.getUnsafeDelayCount() >= maxCheckFailures) {
                         cancelRequest(request,
-                                "messages.request.failed-unsafe-to", Map.of("playername", teleportPlayerTo.getName()),
-                                "messages.request.failed-unsafe-from", Map.of("playername", teleportPlayer.getName())
+                                "messages.request.failed-unsafe-to", Map.of("playername", Plugin.name(teleportPlayerTo)),
+                                "messages.request.failed-unsafe-from", Map.of("playername", Plugin.name(teleportPlayer))
                         );
                     }
 
                     continue;
                 }
 
-                teleportPlayer.sendMessage(prefix + plugin.translate("messages.request.teleported-to", Map.of("playername", teleportPlayerTo.getName())));
-                teleportPlayerTo.sendMessage(prefix + plugin.translate("messages.request.teleported-from", Map.of("playername", teleportPlayer.getName())));
+                plugin.send(teleportPlayer, prefix + plugin.translate("messages.request.teleported-to", Map.of("playername", Plugin.name(teleportPlayerTo))));
+                plugin.send(teleportPlayerTo, prefix + plugin.translate("messages.request.teleported-from", Map.of("playername", Plugin.name(teleportPlayer))));
 
                 plugin.log("Request for " + request.getSender() + " to " + request.getReceiver() + " has been fulfilled.");
 
-                new BukkitRunnable() {
-                    public void run() {
-                        var returnRequest = new ReturnRequest(
-                                teleportPlayer.getUniqueId(),
-                                teleportPlayer.getLocation(),
-                                System.currentTimeMillis()
-                        );
-                        returnRequests.put(teleportPlayer.getUniqueId(), returnRequest);
-                        teleportPlayer.teleport(teleportPlayerTo);
-                    }
-                }.runTask(plugin);
+                var returnRequest = new ReturnRequest(
+                        teleportPlayer.getUUID(),
+                        new ReturnRequest.Location(Compat.level(teleportPlayer).dimension(), teleportPlayer.position(), teleportPlayer.getYRot(), teleportPlayer.getXRot()),
+                        System.currentTimeMillis()
+                );
+                returnRequests.put(teleportPlayer.getUUID(), returnRequest);
+                Compat.teleport(teleportPlayer, Compat.level(teleportPlayerTo), teleportPlayerTo.getX(), teleportPlayerTo.getY(), teleportPlayerTo.getZ(), teleportPlayerTo.getYRot(), teleportPlayerTo.getXRot());
 
                 requests.remove(request);
             }
@@ -134,21 +135,21 @@ public class TeleportRequestManager {
 
     private List<UUID> processReturnRequests(long warmUpTime, String prefix) {
         var returnedPlayers = new ArrayList<UUID>();
-        int maxCheckFailures = plugin.getConfig().getInt("tpa.check-target-position.max-retries", 10);
+        int maxCheckFailures = plugin.config.getInt("tpa.check-target-position.max-retries", 10);
 
         for (var playerId : new ArrayList<>(returnRequests.keySet())) {
             var request = returnRequests.get(playerId);
-            var teleportPlayer = Bukkit.getPlayer(request.getPlayerId());
+            var teleportPlayer = plugin.getPlayer(request.getPlayerId());
             if (teleportPlayer == null) {
                 continue;
             }
 
-            var hasBypassReturnTimeout = teleportPlayer.hasPermission("justplayer.tpa.return-timeout.bypass");
-            var hasBypassWait = teleportPlayer.hasPermission("justplayer.tpa.wait.bypass");
+            var hasBypassReturnTimeout = plugin.hasPermission(teleportPlayer, "justplayer.tpa.return-timeout.bypass");
+            var hasBypassWait = plugin.hasPermission(teleportPlayer, "justplayer.tpa.wait.bypass");
             var isTeleporting = request.isTeleporting();
 
             if (!request.getRequested()) {
-                var timeout = plugin.getConfig().getInt("tpa.return-timeout");
+                var timeout = plugin.config.getInt("tpa.return-timeout");
 
                 if (!hasBypassReturnTimeout && timeout > 0 && request.isTimedOut(timeout)) {
                     plugin.log("Return request for " + request.getPlayerId() + " has timed out");
@@ -162,15 +163,15 @@ public class TeleportRequestManager {
                 request.setTeleporting(true);
                 request.setWarmUpSinceTimestamp(System.currentTimeMillis());
                 if (warmUpTime > 0 && !hasBypassWait) {
-                    teleportPlayer.sendMessage(prefix + plugin.translate("messages.request.wait-return", Map.of("time", String.valueOf(warmUpTime))));
+                    plugin.send(teleportPlayer, prefix + plugin.translate("messages.request.wait-return", Map.of("time", String.valueOf(warmUpTime))));
                 }
             }
 
             long fulfillRequestAt = request.getWarmUpSinceTimestamp() + (warmUpTime * 1000);
             if (isTeleporting && (fulfillRequestAt <= System.currentTimeMillis() || hasBypassWait)) {
                 if (
-                        !(teleportPlayer.getGameMode().equals(GameMode.CREATIVE) || teleportPlayer.getGameMode().equals(GameMode.SPECTATOR))
-                                && !this.isSafeForTeleportation(request.getLocation())
+                        !(teleportPlayer.isCreative() || teleportPlayer.isSpectator())
+                                && !this.isSafeForTeleportation(plugin.server.getLevel(request.getLocation().dimension()), BlockPos.containing(request.getLocation().position()))
                 ) {
                     plugin.log("Teleportation is not safe for player, delaying return...", "Debug");
                     request.incrementUnsafeDelayCount();
@@ -185,11 +186,11 @@ public class TeleportRequestManager {
                 returnRequests.remove(playerId);
                 returnedPlayers.add(request.getPlayerId());
 
-                new BukkitRunnable() {
-                    public void run() {
-                        teleportPlayer.teleport(request.getLocation());
-                    }
-                }.runTask(plugin);
+                var location = request.getLocation();
+                ServerLevel level = plugin.server.getLevel(location.dimension());
+                if (level != null) {
+                    Compat.teleport(teleportPlayer, level, location.position().x, location.position().y, location.position().z, location.yRot(), location.xRot());
+                }
             }
         }
 
@@ -197,12 +198,10 @@ public class TeleportRequestManager {
     }
 
     public void stop() {
-        if (scheduler != null && !scheduler.isCancelled()) {
-            plugin.log("Stopping teleport scheduler task.");
-            scheduler.cancel();
-        } else {
-            plugin.log("teleport scheduler task already stopped.");
-        }
+        plugin.log(running ? "Stopping teleport scheduler task." : "teleport scheduler task already stopped.");
+        running = false;
+        requests.clear();
+        returnRequests.clear();
     }
 
     /**
@@ -232,7 +231,7 @@ public class TeleportRequestManager {
      * Get a request by the sender.
      */
     public TeleportRequest getRequestBySender(UUID playerId) {
-        var requestTimeout = plugin.getConfig().getInt("tpa.timeout");
+        var requestTimeout = plugin.config.getInt("tpa.timeout");
 
         for (Iterator<TeleportRequest> teleportRequestIterator = requests.iterator(); teleportRequestIterator.hasNext(); ) {
             var request = teleportRequestIterator.next();
@@ -293,8 +292,8 @@ public class TeleportRequestManager {
     }
 
     public void cancelRequest(TeleportRequest request, String senderMessage, String receiverMessage) {
-        var sender = plugin.getServer().getPlayer(request.getSender());
-        var receiver = plugin.getServer().getPlayer(request.getReceiver());
+        var sender = plugin.getPlayer(request.getSender());
+        var receiver = plugin.getPlayer(request.getReceiver());
         var prefix = plugin.translate("messages.prefix");
 
         if (sender == null && receiver == null) {
@@ -302,12 +301,13 @@ public class TeleportRequestManager {
             return;
         }
 
+        // translate() passes already-translated text through; upstream sent raw keys from some callers
         if (sender != null) {
-            sender.sendMessage(prefix + senderMessage);
+            plugin.send(sender, prefix + plugin.translate(senderMessage));
         }
 
         if (receiver != null && receiverMessage != null && !receiverMessage.isEmpty()) {
-            receiver.sendMessage(prefix + receiverMessage);
+            plugin.send(receiver, prefix + plugin.translate(receiverMessage));
         }
 
         requests.remove(request);
@@ -328,11 +328,11 @@ public class TeleportRequestManager {
     }
 
     public void cancelRequest(ReturnRequest request, String reason) {
-        var sender = plugin.getServer().getPlayer(request.getPlayerId());
+        var sender = plugin.getPlayer(request.getPlayerId());
         var prefix = plugin.translate("messages.prefix");
 
         if (sender != null) {
-            sender.sendMessage(prefix + reason);
+            plugin.send(sender, prefix + plugin.translate(reason));
         }
 
         returnRequests.remove(request.getPlayerId());
@@ -346,8 +346,7 @@ public class TeleportRequestManager {
         cancelRequest(request, "messages.request.canceled");
     }
 
-    private boolean isSafeForTeleportation(Location location) {
-        World world = location.getWorld();
+    private boolean isSafeForTeleportation(ServerLevel world, BlockPos location) {
         if (world == null) {
             plugin.log("No world at target location?", "Debug");
             return false;
@@ -357,18 +356,18 @@ public class TeleportRequestManager {
             return true;
         }
 
-        if (location.getY() < world.getMinHeight()) {
+        if (location.getY() < Compat.minY(world)) {
             plugin.log("Below world", "Debug");
             return false;
         }
 
         boolean checkWorldCeiling = plugin.config.getBoolean("tpa.check-target-position.checks.world-ceiling.enabled");
-        if (checkWorldCeiling && location.getY() > world.getMaxHeight() - plugin.config.getInt("tpa.check-target-position.checks.world-ceiling.buffer")) {
+        if (checkWorldCeiling && location.getY() > Compat.maxY(world) - plugin.config.getInt("tpa.check-target-position.checks.world-ceiling.buffer")) {
             plugin.log("Too close to or above world ceiling", "Debug");
             return false;
         }
 
-        if (!world.getWorldBorder().isInside(location)) {
+        if (!world.getWorldBorder().isWithinBounds(location)) {
             plugin.log("Outside world border", "Debug");
             return false;
         }
@@ -381,39 +380,33 @@ public class TeleportRequestManager {
             return true;
         }
 
-        int blockX = location.getBlockX(), blockY = location.getBlockY(), blockZ = location.getBlockZ();
-
         try {
             for (int offsetX = -1; offsetX <= 1; offsetX++) {
                 for (int offsetZ = -1; offsetZ <= 1; offsetZ++) {
-                    int chunkX = (blockX + offsetX) >> 4, chunkZ = (blockZ + offsetZ) >> 4;
+                    BlockPos feetPos = location.offset(offsetX, 0, offsetZ);
 
-                    if (plugin.isPaper) {
-                        world.getChunkAt(chunkX, chunkZ);
-                    } else if (!world.isChunkLoaded(chunkX, chunkZ)) {
-                        // i have read that getChunkAt could break stuff if async on spigot, better safe than sorry
+                    if (!world.isLoaded(feetPos)) {
                         plugin.log("Chunk not loaded near target", "Debug");
                         return false;
                     }
 
                     boolean isCenter = offsetX == 0 && offsetZ == 0;
-                    Block ground = world.getBlockAt(blockX + offsetX, blockY - 1, blockZ + offsetZ);
-                    Block feet = world.getBlockAt(blockX + offsetX, blockY, blockZ + offsetZ);
-                    Block head = world.getBlockAt(blockX + offsetX, blockY + 1, blockZ + offsetZ);
+                    BlockState ground = world.getBlockState(feetPos.below());
+                    BlockState feet = world.getBlockState(feetPos);
+                    BlockState head = world.getBlockState(feetPos.above());
 
-                    if (isCenter && checkSolidGround && !ground.getType().isSolid()) {
+                    if (isCenter && checkSolidGround && !ground.isSolid()) {
                         plugin.log("No solid ground", "Debug");
                         return false;
                     }
 
-                    if (isCenter && checkRoomToStand && (feet.getType().isSolid() || head.getType().isSolid())) {
+                    if (isCenter && checkRoomToStand && (feet.isSolid() || head.isSolid())) {
                         plugin.log("No room to stand", "Debug");
                         return false;
                     }
 
-                    if (checkNearbyHarmful && (HARMFUL.contains(ground.getType()) || HARMFUL.contains(feet.getType()) || HARMFUL.contains(head.getType()))) {
-                        Material harmful = HARMFUL.contains(ground.getType()) ? ground.getType() : HARMFUL.contains(feet.getType()) ? feet.getType() : head.getType();
-                        plugin.log("Harmful block near target (" + harmful + ")", "Debug");
+                    if (checkNearbyHarmful && (HARMFUL.contains(ground.getBlock()) || HARMFUL.contains(feet.getBlock()) || HARMFUL.contains(head.getBlock()))) {
+                        plugin.log("Harmful block near target", "Debug");
                         return false;
                     }
                 }

@@ -1,51 +1,75 @@
-# About JustPlayer TPA
+# JustTPA for Fabric
 
-JustPlayer TPA (short JustTPA) is a simple tpa plugin where players can ask other players if
-they can teleport to them. This plugin is very simple and easy to use.
+Fabric port of [JustTPA](https://github.com/JustPlayerDE/just-tpa) by JustPlayer, a simple TPA plugin for Paper/Spigot.
+Server-side only: vanilla clients can join, and it also works in singleplayer/LAN.
 
-I mainly made this plugin for myself, but I also wanted to share it with others.
+Supported Minecraft versions: **1.21–1.21.1**, **1.21.11**, **26.3**.
 
-The reason for why I even made this plugin is because no existing tpa plugin has satisfied my needs.
+Requires [Fabric API](https://modrinth.com/mod/fabric-api). The [fabric-permissions-api](https://github.com/lucko/fabric-permissions-api) is bundled, so LuckPerms and other permission mods work out of the box.
 
 ## Commands
 
-- `/tpa <player>` - Sends a teleport request to the player. (`justplayer.tpa.request`)
-- `/tpaccept [player]` - Accepts a teleport request, optionally accepts a player name to only accept requests from a specific player. (`justplayer.tpa.accept`)
-- `/tpadeny` - Denies a teleport request. (`justplayer.tpa.deny`)
-- `/tpacancel` - Cancels current teleport request. (`justplayer.tpa.cancel`)
-- `/tpahere <player>` - Sends a teleport request to the player to teleport to you. (`justplayer.tpa.here`)
-- `/tpareload` - Reloads the plugin configuration (`justplayer.tpa.reload`, OP by default)
+| Command | Permission | Default |
+|---|---|---|
+| `/tpa <player>`: request to teleport to a player | `justplayer.tpa.request` | everyone |
+| `/tpahere <player>`: request a player to teleport to you | `justplayer.tpa.here` | everyone |
+| `/tpaccept [player]`: accept the latest (or that player's) request | `justplayer.tpa.accept` | everyone |
+| `/tpadeny [player]`: deny a request | `justplayer.tpa.deny` | everyone |
+| `/tpacancel`: cancel your outgoing request | `justplayer.tpa.cancel` | everyone |
+| `/tpareturn`, `/return`: go back to where you were before your last teleport | `justplayer.tpa.return` | everyone |
+| `/tpareload`: reload the config | `justplayer.tpa.reload` | op |
 
-## Other Permissions
+## Other permissions
 
-- `justplayer.tpa.wait.bypass` - Allows a player to bypass the teleport wait time. OP by Default.
-- `justplayer.tpa.return-timeout.bypass` - Allows a player to bypass the return timeout (won't time out anymore). OP by Default.
+| Permission | Default |
+|---|---|
+| `justplayer.tpa.world.same`: teleport within the same dimension | everyone |
+| `justplayer.tpa.world.other`: teleport across dimensions | everyone |
+| `justplayer.tpa.wait.bypass`: skip the teleport wait time | op |
+| `justplayer.tpa.return-timeout.bypass`: `/tpareturn` never times out | op |
 
-## Supported versions
+Without a permission mod, "op" means permission level 2.
 
-Because of time restrictions im only able to test on the latest stable version of both spigot and paper.
+## Config
 
-I'll be looking into Folia support when I can.
+`config/justtpa.json` is created on first start. Keys match the original `config.yml`:
 
-In most cases, an update to JustTPA won't be necessary unless there are significant changes to the plugin system (e.g., if Paper or Spigot drops support for the 1.19 API) or if the command/teleportation mechanics are changed.
-Should any issues arise, I’ll provide updates as needed.
+| Key | Default | Meaning |
+|---|---|---|
+| `tpa.timeout` | 60 | Seconds to accept a request |
+| `tpa.return-timeout` | 60 | Seconds `/tpareturn` stays available (0 = forever) |
+| `tpa.wait` | 0 | Seconds to stand still before teleporting. Moving to another block or taking damage cancels it. 0 disables |
+| `tpa.cooldowns.tpa` / `tpa.cooldowns.tpaHere` | 60 | Seconds between requests |
+| `tpa.check-target-position.enabled` | true | Validate the target location |
+| `tpa.check-target-position.max-retries` | 15 | Retries (once a second) while the target is unsafe; 0 fails instantly, -1 retries forever |
+| `tpa.check-target-position.checks.world-ceiling.enabled` / `.buffer` | true / 2 | Reject targets within N blocks of the build limit (e.g. Nether roof) |
+| `tpa.check-target-position.checks.solid-ground` | true | Require solid ground |
+| `tpa.check-target-position.checks.room-to-stand` | true | Require space for feet and head |
+| `tpa.check-target-position.checks.nearby-harmful` | true | Reject lava/fire nearby |
+| `tpa.verbose` | false | Debug logging |
+| `features.tpa` / `features.tpa-here` / `features.tpa-return` | true | Feature toggles |
+| `messages.*` | | All player-facing text. `§` color codes work |
 
-Currently used API is Spigot 1.19
+Run `/tpareload` after editing.
 
-## Update Checker
+## Differences from the Paper plugin
 
-This plugin checks for updates on every startup, and if there is an update available it will send a message to the console.
+- bStats and the update checker are removed (Bukkit-only).
+- The config is JSON instead of YAML.
+- Request processing runs on the server thread every 20 ticks instead of on an async timer.
 
-You can disable this in the config file if you don't want to be notified about updates.
+## Building
 
-This will send a request to the modrinth api with the server software and minecraft version the server is running on. (e.g. paper 1.20.1)
+```bash
+JAVA_HOME=/path/to/jdk-25 ./gradlew build             # jars in versions/<mc>/build/libs
+./gradlew :26.3:runGameTest :1.21.11:runGameTest      # in-game tests
+```
 
-## bStats
+## Branches
 
-This plugin uses bStats to collect anonymous statistics, which helps determining how many servers are using the plugin,
-which minecraft versions it is used on the most, and to which degree the different features are used.
+- `fabric` (default): the Fabric port.
+- `master`: mirrors upstream. Upstream changes are merged into `fabric` and ported there.
 
-You can disable this by going to the `config.yml` file in the `bStats` folder of the plugin folder and changing `enabled` to `false`.
-Alternatively, if you want to only disable bStats for this plugin you can do so in the plugin config.
+## License
 
-You can view the statistics here: [https://bstats.org/plugin/bukkit/JustPlayer TPA/18743](https://bstats.org/plugin/bukkit/JustPlayer%20TPA/18743)
+MIT, same as upstream. Original work © 2023 Justin Klüver.

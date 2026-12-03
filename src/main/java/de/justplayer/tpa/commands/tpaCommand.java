@@ -1,14 +1,14 @@
 package de.justplayer.tpa.commands;
 
+import de.justplayer.tpa.Compat;
 import de.justplayer.tpa.Plugin;
-import org.bukkit.command.Command;
-import org.bukkit.command.CommandExecutor;
-import org.bukkit.command.CommandSender;
-import org.bukkit.entity.Player;
+
+import net.minecraft.commands.CommandSourceStack;
+import net.minecraft.server.level.ServerPlayer;
 
 import java.util.Map;
 
-public class tpaCommand implements CommandExecutor {
+public class tpaCommand implements CommandRegistrar.Executor {
 
     private final Plugin plugin;
 
@@ -17,90 +17,89 @@ public class tpaCommand implements CommandExecutor {
     }
 
     @Override
-    public boolean onCommand(CommandSender sender, Command command, String alias, String[] args) {
+    public boolean onCommand(CommandSourceStack sender, String[] args) {
 
-        Player player;
-        if (sender instanceof Player) {
-            player = (Player) sender;
+        ServerPlayer player;
+        if (sender.getPlayer() != null) {
+            player = sender.getPlayer();
 
             if(!plugin.isFeatureEnabled("tpa")) {
-                player.sendMessage(plugin.translate("messages.prefix") + plugin.translate("messages.errors.feature-disabled"));
+                plugin.send(player, plugin.translate("messages.prefix") + plugin.translate("messages.errors.feature-disabled"));
                 return true;
             }
         } else {
-            sender.sendMessage(plugin.translate("messages.prefix") + plugin.translate("messages.errors.player-required"));
+            plugin.send(sender, plugin.translate("messages.prefix") + plugin.translate("messages.errors.player-required"));
             return true;
         }
 
         if (args.length != 1) {
-            player.sendMessage(plugin.translate("messages.prefix") + plugin.translate("messages.usages.tpa"));
+            plugin.send(player, plugin.translate("messages.prefix") + plugin.translate("messages.usages.tpa"));
             return true;
         }
 
-        Player target = plugin.getServer().getPlayer(args[0]);
+        ServerPlayer target = plugin.getPlayer(args[0]);
 
         if (target == null) {
-            player.sendMessage(plugin.translate("messages.prefix") + plugin.translate("messages.errors.player-not-found"));
+            plugin.send(player, plugin.translate("messages.prefix") + plugin.translate("messages.errors.player-not-found"));
             return true;
         }
 
         if (target == player) {
-            player.sendMessage(plugin.translate("messages.prefix") + plugin.translate("messages.errors.player-self-request"));
+            plugin.send(player, plugin.translate("messages.prefix") + plugin.translate("messages.errors.player-self-request"));
             return true;
         }
 
-        boolean isSameWorld = target.getWorld().equals(player.getWorld());
-        boolean canTeleportToOtherWorlds = player.hasPermission("justplayer.tpa.world.other");
-        boolean canTeleportToSameWorld = player.hasPermission("justplayer.tpa.world.same");
+        boolean isSameWorld = Compat.level(target).dimension() == Compat.level(player).dimension();
+        boolean canTeleportToOtherWorlds = plugin.hasPermission(player, "justplayer.tpa.world.other");
+        boolean canTeleportToSameWorld = plugin.hasPermission(player, "justplayer.tpa.world.same");
 
         if (!isSameWorld && !canTeleportToOtherWorlds) {
-            player.sendMessage(plugin.translate("messages.prefix") + plugin.translate("messages.errors.permission.other-world"));
+            plugin.send(player, plugin.translate("messages.prefix") + plugin.translate("messages.errors.permission.other-world"));
             return true;
         }
 
         if (isSameWorld && !canTeleportToSameWorld) {
-            player.sendMessage(plugin.translate("messages.prefix") + plugin.translate("messages.errors.permission.same-world"));
+            plugin.send(player, plugin.translate("messages.prefix") + plugin.translate("messages.errors.permission.same-world"));
             return true;
         }
 
-        if (plugin.cooldownManager.isOnCooldown(player.getUniqueId(), "tpa")) {
-            player.sendMessage(plugin.translate("messages.prefix") + plugin.translate("messages.errors.cooldown",
-                    Map.of("seconds", Integer.toString(plugin.cooldownManager.getCooldown(player.getUniqueId(), "tpa")))
+        if (plugin.cooldownManager.isOnCooldown(player.getUUID(), "tpa")) {
+            plugin.send(player, plugin.translate("messages.prefix") + plugin.translate("messages.errors.cooldown",
+                    Map.of("seconds", Integer.toString(plugin.cooldownManager.getCooldown(player.getUUID(), "tpa")))
             ));
 
             return true;
         }
 
-        if (plugin.teleportRequestManager.getRequestBySender(player.getUniqueId()) != null) {
-            player.sendMessage(plugin.translate("messages.prefix") + plugin.translate("messages.errors.request-pending"));
+        if (plugin.teleportRequestManager.getRequestBySender(player.getUUID()) != null) {
+            plugin.send(player, plugin.translate("messages.prefix") + plugin.translate("messages.errors.request-pending"));
             return true;
         }
 
-        plugin.cooldownManager.addCooldown(player.getUniqueId(), "tpa", plugin.config.getInt("tpa.cooldowns.tpa"));
+        plugin.cooldownManager.addCooldown(player.getUUID(), "tpa", plugin.config.getInt("tpa.cooldowns.tpa"));
 
         plugin.teleportRequestManager.createRequest(
-                player.getUniqueId(),
-                target.getUniqueId(),
+                player.getUUID(),
+                target.getUUID(),
                 false
         );
 
-        player.sendMessage(plugin.translate("messages.prefix") + plugin.translate("messages.request.sent",
+        plugin.send(player, plugin.translate("messages.prefix") + plugin.translate("messages.request.sent",
                 Map.of(
-                        "playername", target.getName(),
+                        "playername", Plugin.name(target),
                         "seconds", plugin.config.getString("tpa.timeout")
                 )
         ));
 
-        target.sendMessage(plugin.translate("messages.prefix") + plugin.translate("messages.request.received",
+        plugin.send(target, plugin.translate("messages.prefix") + plugin.translate("messages.request.received",
                 Map.of(
-                        "playername", player.getName(),
+                        "playername", Plugin.name(player),
                         "seconds", plugin.config.getString("tpa.timeout")
                 )
         ));
 
-        target.sendMessage(plugin.translate("messages.prefix") + plugin.translate("messages.request.accept"));
-        target.sendMessage(plugin.translate("messages.prefix") + plugin.translate("messages.request.deny"));
-
+        plugin.send(target, plugin.translate("messages.prefix") + plugin.translate("messages.request.accept"));
+        plugin.send(target, plugin.translate("messages.prefix") + plugin.translate("messages.request.deny"));
 
         return true;
     }
