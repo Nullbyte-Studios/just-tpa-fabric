@@ -12,6 +12,7 @@
     "issues": "https://github.com/Nullbyte-Studios/just-tpa-fabric/issues"
   },
   "license": "MIT",
+  "icon": "assets/justtpa/icon.png",
   "environment": "*",
   "entrypoints": {
     "main": ["de.justplayer.tpa.Plugin"]
